@@ -29,3 +29,13 @@ Each changelog entry follows this structure:
 ### Deprecated
 - None.
 ```
+
+## 2026-12-04
+
+### Improved
+
+- `POST /api/v1/customers/signup` is now safe to retry. If the customer already exists, the `422` response includes `code: CUSTOMER_ALREADY_EXISTS` with the existing `customer_id`, `email` and `creation_date`. A retry after an interrupted first attempt completes the signup and returns `201`.
+- `POST /api/v1/domains/register` is now safe to retry. A repeat request for the same domain and customer returns a `422` with `code: DOMAIN_ALREADY_REQUESTED` or `DOMAIN_ALREADY_REGISTERED`, plus the original `order_id`, `domain_name`, `customer_id` and `email`.
+- Simultaneous duplicate registration requests are held until the first finishes, so one domain never gets two different order IDs. The rare `DOMAIN_REGISTRATION_IN_PROGRESS` code means you should retry in a few seconds.
+
+See [Retries and timeouts](/api-overview#retries-and-timeouts).

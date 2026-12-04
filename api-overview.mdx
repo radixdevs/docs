@@ -80,3 +80,118 @@ The `/api/v1/domains/orders` endpoint is the only paginated endpoint. It uses pa
 | 422 | Unprocessable. Validation failed or the registrar rejected the request. |
 | 500 | Unexpected server error. |
 | 502 | Upstream registrar returned an unexpected or unparseable response. |
+
+## Retries and timeouts
+
+Customer signup and domain registration are safe to retry. If a request times out, send the same call again. When the first attempt already went through, you get the original ID back instead of a duplicate.
+
+These responses all return HTTP `422` with `"status": "ERROR"` and a `code` you can match on:
+
+| Endpoint | `code` | Meaning | What to do |
+| --- | --- | --- | --- |
+| `POST /api/v1/customers/signup` | `CUSTOMER_ALREADY_EXISTS` | The customer already exists. | Treat as success. Use the returned `customer_id`. |
+| `POST /api/v1/domains/register` | `DOMAIN_ALREADY_REQUESTED` | Registration of this domain for this customer is still in progress. | Treat as success. Store the returned `order_id`. |
+| `POST /api/v1/domains/register` | `DOMAIN_ALREADY_REGISTERED` | Registration of this domain for this customer has completed. | Treat as success. Store the returned `order_id`. |
+| `POST /api/v1/domains/register` | `DOMAIN_REGISTRATION_IN_PROGRESS` | Another request for the same domain is still running (rare). No `order_id` yet. | Retry in a few seconds. |
+
+Any other `422`, such as `"Unable to register domain"`, is still a genuine failure.
+
+### Customer signup
+
+If the customer already exists, the response includes their `customer_id`:
+
+```json 422 CUSTOMER_ALREADY_EXISTS
+{
+  "status": "ERROR",
+  "code": "CUSTOMER_ALREADY_EXISTS",
+  "message": "john.doe@example.com is already a customer.",
+  "customer_id": 85384231,
+  "email": "john.doe@example.com",
+  "creation_date": "Dec 4, 2026"
+}
+```
+
+If the first attempt was interrupted before the customer was saved, the retry completes the signup and returns `201` with the `customer_id`.
+
+### Domain registration
+
+If the same domain was already requested for the same customer, the response includes the existing `order_id`, `domain_name`, `customer_id` and `email`. The `order_id` is the one from the first attempt — the same ID the original call would have returned — so store it as normal.
+
+<CodeGroup>
+
+```json Still in progress
+{
+  "status": "ERROR",
+  "code": "DOMAIN_ALREADY_REQUESTED",
+  "message": "Registration of this domain is already in progress",
+  "order_id": 124680932,
+  "domain_name": "example.com",
+  "customer_id": 85384231,
+  "email": "john.doe@example.com"
+}
+```
+
+```json Already completed
+{
+  "status": "ERROR",
+  "code": "DOMAIN_ALREADY_REGISTERED",
+  "message": "Domain is already registered for this customer",
+  "order_id": 124680932,
+  "domain_name": "example.com",
+  "customer_id": 85384231,
+  "email": "john.doe@example.com"
+}
+```
+
+```json Retry shortly
+{
+  "status": "ERROR",
+  "code": "DOMAIN_REGISTRATION_IN_PROGRESS",
+  "message": "Another registration of this domain is in progress, please try again shortly"
+}
+```
+
+</CodeGroup>
+
+A simultaneous duplicate request is held briefly until the first request finishes. It then returns `DOMAIN_ALREADY_REQUESTED` or `DOMAIN_ALREADY_REGISTERED`, so one domain never gets two different order IDs.
+
+### Example retry handling
+
+```javascript register-domain.js
+const BASE_URL = "https://dev.namify.host/api/v1";
+const ALREADY_DONE = ["DOMAIN_ALREADY_REQUESTED", "DOMAIN_ALREADY_REGISTERED"];
+
+async function registerDomain(customerId, domainName, attempt = 1) {
+  let res;
+  try {
+    res = await fetch(`${BASE_URL}/domains/register`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${process.env.NAMIFY_API_KEY}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ customer_id: customerId, domain_name: domainName, duration: 1 }),
+      signal: AbortSignal.timeout(30000),
+    });
+  } catch (err) {
+    // Timeout or network error: retrying the same call is safe.
+    if (attempt < 3) return registerDomain(customerId, domainName, attempt + 1);
+    throw err;
+  }
+
+  const body = await res.json();
+
+  if (res.ok) return body.order_id;
+
+  if (res.status === 422 && ALREADY_DONE.includes(body.code)) {
+    return body.order_id; // Original order ID from the first attempt.
+  }
+
+  if (res.status === 422 && body.code === "DOMAIN_REGISTRATION_IN_PROGRESS" && attempt < 5) {
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    return registerDomain(customerId, domainName, attempt + 1);
+  }
+
+  throw new Error(`Registration failed: ${body.message}`);
+}
+```

@@ -238,4 +238,5 @@ Handle failures at the stage of the Hybrid journey where they occur.
 | Free-domain card collection fails | If your implementation requires card collection before registration, keep the user in the card-collection step until it succeeds. |
 | Domain is no longer available | Ask the user to select another domain. Do not submit the registration request for an unavailable domain. |
 | Registration fails | Show the appropriate failure state and allow the user to retry or select another domain. |
+| User creation or registration times out | Retry the same call. A `422` with `CUSTOMER_ALREADY_EXISTS`, `DOMAIN_ALREADY_REQUESTED` or `DOMAIN_ALREADY_REGISTERED` means the first attempt succeeded: use the returned `customer_id` or `order_id`. On `DOMAIN_REGISTRATION_IN_PROGRESS`, retry in a few seconds. See [Retries and timeouts](/api-overview#retries-and-timeouts). |
 | RAA verification is not completed | The user must verify their email within 14 days. If they do not, the domain is suspended until verification is completed. |

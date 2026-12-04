@@ -241,7 +241,7 @@
 			"post": {
 				"tags": ["Customers"],
 				"summary": "Create a new customer account",
-				"description": "Creates a new end-customer account under your reseller account.\n\n**Customer ID:** On success, the response includes a `customer_id`. Store it — this is the identifier required for all subsequent operations such as `POST /api/v1/domains/register` and `GET /api/v1/domains/orders`.\n\n**WHOIS contact:** The name, address, phone, and email supplied here are automatically set as the registrant, admin, tech, and billing contact for every domain registered under this account. Ensure the details are accurate and in English — non-ASCII characters may cause upstream validation failures.\n\n**Email uniqueness:** The email address serves as the customer's login username and must be unique across the platform. Submitting a duplicate email returns a `422` error.\n\n**Password requirements:** 9–15 characters, including at least one uppercase letter, one lowercase letter, one digit, and one special character from `~ * ! @ $ # % _ + . ? : , { }`.\n\n**State field:** Use the full state or province name (e.g. `California`, `England`). If the country has no states, pass `Other`.",
+				"description": "Creates a new end-customer account under your reseller account.\n\n**Customer ID:** On success, the response includes a `customer_id`. Store it — this is the identifier required for all subsequent operations such as `POST /api/v1/domains/register` and `GET /api/v1/domains/orders`.\n\n**WHOIS contact:** The name, address, phone, and email supplied here are automatically set as the registrant, admin, tech, and billing contact for every domain registered under this account. Ensure the details are accurate and in English — non-ASCII characters may cause upstream validation failures.\n\n**Email uniqueness:** The email address serves as the customer's login username and must be unique across the platform. Submitting an email that already belongs to one of your customers returns a `422` with `code: CUSTOMER_ALREADY_EXISTS` and that customer's `customer_id`.\n\n**Retrying after a timeout:** Signup is safe to retry. Send the same request again. If the first attempt created the customer, you get a `422` with `code: CUSTOMER_ALREADY_EXISTS` and the existing `customer_id` — treat it as success and continue with that ID. If the first attempt was interrupted before the customer was saved, the retry completes the signup and returns `201` with the `customer_id`.\n\n**Password requirements:** 9–15 characters, including at least one uppercase letter, one lowercase letter, one digit, and one special character from `~ * ! @ $ # % _ + . ? : , { }`.\n\n**State field:** Use the full state or province name (e.g. `California`, `England`). If the country has no states, pass `Other`.",
 				"requestBody": {
 					"required": true,
 					"content": {
@@ -344,10 +344,23 @@
 						}
 					},
 					"422": {
-						"description": "Validation failed or the upstream provider rejected the request. Possible causes: a required field is missing or invalid; the password does not match the complexity criteria; the ZIP code is invalid; the phone number contains non-digit characters or is out of range; or the email address is already registered as a customer.",
+						"description": "The customer already exists, validation failed, or the upstream provider rejected the request.\n\n**`CUSTOMER_ALREADY_EXISTS`:** The email already belongs to one of your customers. The response includes the existing `customer_id`, `email` and `creation_date`. Treat this as success — for example, when retrying after a timeout — and use the returned `customer_id`.\n\n**Other `422` responses** are genuine failures. Possible causes: a required field is missing or invalid; the password does not match the complexity criteria; the ZIP code is invalid; or the phone number contains non-digit characters or is out of range.",
 						"content": {
 							"application/json": {
-								"schema": { "$ref": "#/components/schemas/ErrorUserExists" }
+								"schema": { "$ref": "#/components/schemas/ErrorSignup" },
+								"examples": {
+									"customer_already_exists": {
+										"summary": "Customer already exists (use the returned customer_id)",
+										"value": {
+											"status": "ERROR",
+											"code": "CUSTOMER_ALREADY_EXISTS",
+											"message": "john.doe@example.com is already a customer.",
+											"customer_id": 85384231,
+											"email": "john.doe@example.com",
+											"creation_date": "Dec 4, 2026"
+										}
+									}
+								}
 							}
 						}
 					},
@@ -558,7 +571,7 @@
 			"post": {
 				"tags": ["Domains"],
 				"summary": "Register a domain",
-				"description": "Registers a domain name under an existing customer account.\n\n**Before registering**, always verify the domain is available using `GET /api/v1/domains/availability`. Attempting to register an unavailable domain will result in a failed order.\n\n**Customer requirement:** The `customer_id` must correspond to an account previously created via `POST /api/v1/customers/signup`. The customer's saved contact details are automatically used as the WHOIS registrant, admin, tech, and billing contacts for the domain.\n\n**Billing:** A billing settlement is performed automatically before the registration is submitted to the registry. If the settlement fails, the registration will not proceed.\n\n**Duration:** You may register for 1–10 years. Some TLDs enforce a minimum registration period — check TLD-specific requirements if registration fails for a short duration.\n\n**On success**, the response includes an `order_id` which is required for subsequent operations such as renewal, DNS management, and privacy protection.",
+				"description": "Registers a domain name under an existing customer account.\n\n**Before registering**, always verify the domain is available using `GET /api/v1/domains/availability`. Attempting to register an unavailable domain will result in a failed order.\n\n**Customer requirement:** The `customer_id` must correspond to an account previously created via `POST /api/v1/customers/signup`. The customer's saved contact details are automatically used as the WHOIS registrant, admin, tech, and billing contacts for the domain.\n\n**Billing:** A billing settlement is performed automatically before the registration is submitted to the registry. If the settlement fails, the registration will not proceed.\n\n**Duration:** You may register for 1–10 years. Some TLDs enforce a minimum registration period — check TLD-specific requirements if registration fails for a short duration.\n\n**On success**, the response includes an `order_id` which is required for subsequent operations such as renewal, DNS management, and privacy protection.\n\n**Retrying after a timeout:** Registration is safe to retry. Send the same request again. If the same domain was already requested for the same customer, you get a `422` with `code: DOMAIN_ALREADY_REQUESTED` (still in progress) or `code: DOMAIN_ALREADY_REGISTERED` (completed), plus the `order_id` from the first attempt. It is the same `order_id` the original call would have returned, so store it as normal. A simultaneous duplicate request is held briefly until the first one finishes, then returns one of these two responses, so one domain never gets two different order IDs. In the rare case that you get `code: DOMAIN_REGISTRATION_IN_PROGRESS`, no `order_id` exists yet: retry in a few seconds.",
 				"requestBody": {
 					"required": true,
 					"content": {
@@ -618,11 +631,43 @@
 						}
 					},
 					"422": {
-						"description": "Registration failed. Possible causes: `customer_id` does not correspond to a known customer; the domain could not be registered (e.g. already taken, billing failure).",
+						"description": "The domain was already requested for this customer, or registration failed.\n\n**`DOMAIN_ALREADY_REQUESTED`:** Registration of this domain for this customer is still in progress (for example, a retry or a simultaneous duplicate). Use the returned `order_id`.\n\n**`DOMAIN_ALREADY_REGISTERED`:** Registration of this domain for this customer has completed. Use the returned `order_id`.\n\n**`DOMAIN_REGISTRATION_IN_PROGRESS`:** Another request for the same domain is still running (rare). No `order_id` is returned yet — retry in a few seconds.\n\n**Other `422` responses** are genuine failures. Possible causes: `customer_id` does not correspond to a known customer; the domain could not be registered (e.g. already taken, billing failure).",
 						"content": {
 							"application/json": {
-								"schema": { "$ref": "#/components/schemas/ErrorInvalidOrder" },
+								"schema": { "$ref": "#/components/schemas/ErrorRegister" },
 								"examples": {
+									"domain_already_requested": {
+										"summary": "Already requested, in progress (use the returned order_id)",
+										"value": {
+											"status": "ERROR",
+											"code": "DOMAIN_ALREADY_REQUESTED",
+											"message": "Registration of this domain is already in progress",
+											"order_id": 124680932,
+											"domain_name": "example.com",
+											"customer_id": 85384231,
+											"email": "john.doe@example.com"
+										}
+									},
+									"domain_already_registered": {
+										"summary": "Already registered for this customer (use the returned order_id)",
+										"value": {
+											"status": "ERROR",
+											"code": "DOMAIN_ALREADY_REGISTERED",
+											"message": "Domain is already registered for this customer",
+											"order_id": 124680932,
+											"domain_name": "example.com",
+											"customer_id": 85384231,
+											"email": "john.doe@example.com"
+										}
+									},
+									"registration_in_progress": {
+										"summary": "Another request is still running (retry shortly)",
+										"value": {
+											"status": "ERROR",
+											"code": "DOMAIN_REGISTRATION_IN_PROGRESS",
+											"message": "Another registration of this domain is in progress, please try again shortly"
+										}
+									},
 									"invalid_customer": {
 										"summary": "Unknown customer ID",
 										"value": { "status": "ERROR", "message": "Invalid customer ID" }
@@ -2347,6 +2392,71 @@
 				"properties": {
 					"status": { "type": "string", "example": "ERROR" },
 					"message": { "type": "string", "example": "Invalid order ID" }
+				}
+			},
+			"ErrorSignup": {
+				"type": "object",
+				"required": ["status","message"],
+				"properties": {
+					"status": { "type": "string", "example": "ERROR" },
+					"code": {
+						"type": "string",
+						"enum": ["CUSTOMER_ALREADY_EXISTS"],
+						"description": "Machine-readable error code. Present when the customer already exists. When it is `CUSTOMER_ALREADY_EXISTS`, treat the response as success and use `customer_id`.",
+						"example": "CUSTOMER_ALREADY_EXISTS"
+					},
+					"message": { "type": "string", "example": "john.doe@example.com is already a customer." },
+					"customer_id": {
+						"type": "integer",
+						"description": "ID of the existing customer. Returned with `CUSTOMER_ALREADY_EXISTS`.",
+						"example": 85384231
+					},
+					"email": {
+						"type": "string",
+						"format": "email",
+						"description": "Email of the existing customer. Returned with `CUSTOMER_ALREADY_EXISTS`.",
+						"example": "john.doe@example.com"
+					},
+					"creation_date": {
+						"type": "string",
+						"description": "Date the existing customer was created. Returned with `CUSTOMER_ALREADY_EXISTS`.",
+						"example": "Dec 4, 2026"
+					}
+				}
+			},
+			"ErrorRegister": {
+				"type": "object",
+				"required": ["status","message"],
+				"properties": {
+					"status": { "type": "string", "example": "ERROR" },
+					"code": {
+						"type": "string",
+						"enum": ["DOMAIN_ALREADY_REQUESTED","DOMAIN_ALREADY_REGISTERED","DOMAIN_REGISTRATION_IN_PROGRESS"],
+						"description": "Machine-readable error code for duplicate requests. `DOMAIN_ALREADY_REQUESTED` and `DOMAIN_ALREADY_REGISTERED` include the original `order_id`; treat them as success. `DOMAIN_REGISTRATION_IN_PROGRESS` has no `order_id` yet; retry in a few seconds. Absent on genuine failures.",
+						"example": "DOMAIN_ALREADY_REGISTERED"
+					},
+					"message": { "type": "string", "example": "Domain is already registered for this customer" },
+					"order_id": {
+						"type": "integer",
+						"description": "Order ID from the first registration attempt — the same ID the original call would have returned. Returned with `DOMAIN_ALREADY_REQUESTED` and `DOMAIN_ALREADY_REGISTERED`.",
+						"example": 124680932
+					},
+					"domain_name": {
+						"type": "string",
+						"description": "Domain name of the existing order. Returned with `DOMAIN_ALREADY_REQUESTED` and `DOMAIN_ALREADY_REGISTERED`.",
+						"example": "example.com"
+					},
+					"customer_id": {
+						"type": "integer",
+						"description": "Customer the existing order belongs to. Returned with `DOMAIN_ALREADY_REQUESTED` and `DOMAIN_ALREADY_REGISTERED`.",
+						"example": 85384231
+					},
+					"email": {
+						"type": "string",
+						"format": "email",
+						"description": "Email of that customer. Returned with `DOMAIN_ALREADY_REQUESTED` and `DOMAIN_ALREADY_REGISTERED`.",
+						"example": "john.doe@example.com"
+					}
 				}
 			},
 			"ErrorValidation": {
