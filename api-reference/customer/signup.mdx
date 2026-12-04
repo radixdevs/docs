@@ -4,7 +4,3 @@ openapi: "POST /api/v1/customers/signup"
 ---
 
 > For a list of supported Countries & their States use [countries.json](/api-reference/customer/countries-json)
-
-<Tip>
-  Signup is safe to retry after a timeout. If the customer already exists, you get a `422` with `code: CUSTOMER_ALREADY_EXISTS` and the existing `customer_id` — treat it as success. See [Retries and timeouts](/api-overview#retries-and-timeouts).
-</Tip>

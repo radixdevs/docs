@@ -3,6 +3,3 @@ title: "Registration"
 openapi: "POST /api/v1/domains/register"
 ---
 
-<Tip>
-  Registration is safe to retry after a timeout. A `422` with `code: DOMAIN_ALREADY_REQUESTED` or `DOMAIN_ALREADY_REGISTERED` returns the original `order_id` — treat it as success. On `DOMAIN_REGISTRATION_IN_PROGRESS`, retry in a few seconds. See [Retries and timeouts](/api-overview#retries-and-timeouts).
-</Tip>
